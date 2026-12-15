@@ -1,78 +1,82 @@
-# Arabic NER with CAMeLBERT
+# استخراج الكيانات المسماة من النص العربي — Arabic NER demo
 
-Named entity recognition for Arabic text, built on the pre-trained
-[`CAMeL-Lab/bert-base-arabic-camelbert-mix-ner`](https://huggingface.co/CAMeL-Lab/bert-base-arabic-camelbert-mix-ner)
-model from Hugging Face, with a small Gradio interface for typing a sentence
-and seeing the extracted entities highlighted.
+A single-file Streamlit app that finds people, places, organisations and
+miscellaneous named entities in Arabic text and highlights them in place.
 
-## What it does
+Demo: type (or pick) an Arabic sentence, press **استخرج الكيانات**, and the
+sentence comes back as one right-to-left paragraph with each entity in its own
+colour: شخص (Person), مكان (Place), منظمة (Organisation), متنوع (Misc).
 
-The notebook loads the CAMeLBERT token-classification model and runs inference
-on a single Arabic sentence. For every token it takes the highest-scoring
-label, maps the label to its entity type, and returns the token together with
-its type. Tokens that are not entities come back with no type.
+## Model
 
-Entity types the model predicts:
+`CAMeL-Lab/bert-base-arabic-camelbert-mix-ner` from Hugging Face, **used as
+published**. There is no fine-tuning, training or evaluation step in this
+project: the pretrained model is loaded and run for inference only.
 
-| Tag | Meaning | Arabic label |
-| --- | --- | --- |
-| PERS | Person | شخص |
-| LOC | Location | مكان |
-| ORG | Organisation | منظمة |
-| MISC | Miscellaneous | متنوع |
-
-The model outputs the standard BIO scheme, so each type appears as `B-` (start
-of an entity) or `I-` (inside an entity), plus `O` for tokens outside any
-entity: `B-LOC`, `B-MISC`, `B-ORG`, `B-PERS`, `I-LOC`, `I-MISC`, `I-ORG`,
-`I-PERS`, `O`.
-
-The text is tokenised with truncation to 256 tokens, and no fine-tuning or
-training step is performed in the notebook: it uses the model as published.
-
-## Demo
-
-The last cell starts a Gradio app with a text box for the Arabic input and a
-highlighted-text output, where each entity type gets its own colour. It ships
-with three example sentences and calls `demo.launch(share=True)`, which prints
-a temporary public URL.
-
-Example input:
-
-```
-سافر محمد إلى القاهرة يوم الأحد واجتمع مع شركة جوجل.
-```
-
-## Run it
-
-On Google Colab: open the notebook and run the cells top to bottom. The first
-cell installs Gradio.
-
-Locally:
-
-```bash
-pip install -r requirements.txt
-jupyter notebook Arabic_NER-66831bdc-e4d390f8.ipynb
-```
-
-The first run downloads roughly 440 MB of model weights from the Hugging Face
-Hub, so it needs an internet connection.
-
-To use the model directly:
-
-```python
-from transformers import AutoTokenizer, AutoModelForTokenClassification
-import torch
-
-model_name = "CAMeL-Lab/bert-base-arabic-camelbert-mix-ner"
-tokenizer = AutoTokenizer.from_pretrained(model_name)
-model = AutoModelForTokenClassification.from_pretrained(model_name)
-model.eval()
-```
+- 108M parameters, 433 MB in float32
+- labels: `B-/I-` for `PERS`, `LOC`, `ORG`, `MISC`, plus `O`
+- the model emits `PERS` (not `PER`), which is what the label map keys on
 
 ## Files
 
-- `Arabic_NER-66831bdc-e4d390f8.ipynb` - the notebook: model loading, the
-  `predict` function, and the Gradio demo.
-- `requirements.txt` - Python dependencies.
-- `.gitignore` - ignores notebooks checkpoints, virtual environments and
-  caches.
+| file | what it is |
+| --- | --- |
+| `app.py` | the whole app: model loading, inference, RTL rendering, UI |
+| `requirements.txt` | streamlit, transformers and the CPU build of torch |
+| `README.md` | this file |
+
+## Run locally
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+The first run downloads about 200 MB of torch and 440 MB of model weights.
+
+## Deploy on Streamlit Community Cloud
+
+1. Push these three files to a GitHub repo, at the repo root.
+2. Open <https://share.streamlit.io> and choose **Create app** →
+   **Deploy a public app from GitHub**.
+3. Fill in: **Repository** `your-username/your-repo`, **Branch** `main`,
+   **Main file path** `app.py`.
+4. Optionally set the app URL, then press **Deploy**.
+5. The first build installs the requirements and downloads the model, so give
+   it a few minutes. Later pushes to the repo redeploy automatically.
+
+Python 3.11 or 3.12 is a good pick; torch and transformers both ship wheels for
+those versions.
+
+## Memory
+
+The free tier gives each app about 1 GB of RAM. Measured peak resident memory
+with the model loaded and a prediction done: **about 890 MB** (torch 2.14 CPU,
+transformers 5.20, streamlit 1.65). That fits, but there is not much headroom.
+
+What keeps it there:
+
+- one copy of the model, cached with `@st.cache_resource`, so it is not
+  reloaded on every interaction;
+- float32 on CPU, no half precision and no second copy of the weights;
+- a CPU-only torch wheel. The default PyPI wheel bundles CUDA and the NVIDIA
+  libraries, which is several GB and would not fit, so `requirements.txt`
+  points at `download.pytorch.org/whl/cpu`.
+
+If the app is killed for running out of memory, the options are more memory on
+a paid tier or a smaller checkpoint.
+
+## Rendering note
+
+The result is one `<div dir="rtl" lang="ar">` paragraph with `direction:rtl`,
+`unicode-bidi:plaintext` and `text-align:right`, and one `<span>` per entity
+inside it. That matters: if every token is its own box (as Gradio's
+`HighlightedText` does), the browser lays the boxes out in logical order and an
+Arabic sentence comes out reversed.
+
+`predict()` also rebuilds words before rendering. WordPiece splits a word into
+`##` continuations and the component would glue them together, so the pieces
+are joined back into whole words first; neighbouring words with the same label
+are then merged into one highlighted span. All text from the user is
+HTML-escaped before it goes into the page.
